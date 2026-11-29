@@ -1,0 +1,39 @@
+name: Deploy
+
+on:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+
+      - name: Build archive
+        run: |
+          zip -r grogbot.zip . \
+            -x "*.git*" \
+            -x ".env" \
+            -x ".env.bak" \
+            -x ".github/*" \
+            -x "*__pycache__*"
+
+      - name: Publish rolling release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release delete deploy --yes || true
+          git push origin :refs/tags/deploy || true
+          gh release create deploy grogbot.zip \
+            --target ${{ github.event.workflow_run.head_sha }} \
+            --title "deploy" \
+            --notes "Automatic deploy ${{ github.event.workflow_run.head_sha }}"
