@@ -1,0 +1,15 @@
+t-tech-investments
+pandas
+numpy
+pyarrow
+fastapi
+uvicorn[standard]
+python-dotenv
+pydantic
+rich
+httpx
+ta
+streamlit
+plotly
+tenacity
+aiofiles
