@@ -1,0 +1,37 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install base libraries
+        run: python -m pip install --upgrade pip && pip install -r requirements-base.txt
+
+      - name: Syntax check
+        run: python -m compileall -q .
+
+      - name: Build archive
+        run: |
+          zip -r grogbot.zip . \
+            -x "*.git*" \
+            -x ".env" \
+            -x ".env.bak" \
+            -x ".github/*" \
+            -x "*__pycache__*"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: grogbot
+          path: grogbot.zip
+          retention-days: 14
