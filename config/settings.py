@@ -11,6 +11,8 @@ CANDLES_DIR = STORAGE_DIR / "candles"
 LOGS_DIR = BASE_DIR / "logs"
 ENV_FILE = BASE_DIR / ".env"
 CONFIG_FILE = BASE_DIR / "config" / "bot_config.json"
+STATE_FILE = STORAGE_DIR / "state.json"
+STOP_FILE = STORAGE_DIR / "STOP"
 
 for d in (STORAGE_DIR, CANDLES_DIR, LOGS_DIR):
     d.mkdir(parents=True, exist_ok=True)
