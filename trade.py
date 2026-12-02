@@ -29,6 +29,13 @@ def main() -> None:
     if not config.is_sandbox:
         print("Боевой счёт выключен. Торговля только в песочнице.")
         sys.exit(1)
+    try:
+        from core.updater import check_once
+        if check_once():
+            print("Файлы обновлены с GitHub. Запусти python trade.py ещё раз.")
+            sys.exit(0)
+    except Exception as exc:
+        print(f"Обновление пропущено: {exc}")
     print("Торговля в песочнице. Стоп: файл storage\\STOP")
     with BrokerClient(token, is_sandbox=True) as broker:
         run(broker, config)
