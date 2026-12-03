@@ -44,4 +44,5 @@ class BotConfig(BaseModel):
     token: Optional[str] = None
     is_sandbox: Optional[bool] = None
     account_id: Optional[str] = None
+    allow_real: bool = False
     app_name: str = "moex_auto_bot"
