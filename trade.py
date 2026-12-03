@@ -26,7 +26,7 @@ def main() -> None:
         sys.exit(1)
     raw = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
     config = BotConfig.model_validate(raw)
-    if not config.is_sandbox:
+    if not config.is_sandbox and not config.allow_real:
         print("Боевой счёт выключен. Торговля только в песочнице.")
         sys.exit(1)
     try:
@@ -36,8 +36,9 @@ def main() -> None:
             sys.exit(0)
     except Exception as exc:
         print(f"Обновление пропущено: {exc}")
-    print("Торговля в песочнице. Стоп: файл storage\\STOP")
-    with BrokerClient(token, is_sandbox=True) as broker:
+    print("Торговля в песочнице." if config.is_sandbox else "ВНИМАНИЕ: боевой счёт.")
+    print("Стоп: файл storage\\STOP")
+    with BrokerClient(token, is_sandbox=bool(config.is_sandbox)) as broker:
         run(broker, config)
 
 
