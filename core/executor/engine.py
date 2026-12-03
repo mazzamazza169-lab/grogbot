@@ -7,9 +7,12 @@ from zoneinfo import ZoneInfo
 
 from config.settings import STATE_FILE, STOP_FILE, BotConfig
 from core.broker.client import BrokerClient
+from core.broker.stops import cancel, place_exits, replace_stop
 from core.instruments.selector import Instrument, select_liquid_shares
-from core.risk.manager import can_open
+from core.risk.manager import can_open, choose_lots
 from core.strategy.ema import move_stop, signal
+from core.strategy.forecast import forecast
+from core.strategy.learning import blocked, remember
 
 MSK = ZoneInfo("Europe/Moscow")
 
@@ -87,7 +90,7 @@ def save_state(payload: dict) -> None:
 
 
 def run(broker: BrokerClient, config: BotConfig, pause_sec: int = 30) -> None:
-    if not config.is_sandbox:
+    if not config.is_sandbox and not config.allow_real:
         raise RuntimeError("Боевой счёт выключен. Сначала песочница.")
     if not config.account_id:
         raise RuntimeError("Нет account_id. Сначала запусти bootstrap.py")
@@ -96,6 +99,7 @@ def run(broker: BrokerClient, config: BotConfig, pause_sec: int = 30) -> None:
     closes = {item.figi: seed_closes(broker.api, item.figi) for item in instruments}
     positions, daily_pnl = _load_saved()
     log: list[str] = []
+    forecasts: dict[str, dict] = {}
 
     def note(text: str) -> None:
         print(text)
@@ -111,18 +115,19 @@ def run(broker: BrokerClient, config: BotConfig, pause_sec: int = 30) -> None:
 
         open_now = session_open(config.trading.work_extended_hours)
         for item in instruments:
-            daily_pnl += _step(broker, config, item, closes, positions, daily_pnl, open_now, note)
+            daily_pnl += _step(broker, config, item, closes, positions, daily_pnl, open_now, note, forecasts)
         save_state({
             "running": True,
             "session_open": open_now,
             "daily_pnl": round(daily_pnl, 2),
             "positions": positions,
+            "forecast": forecasts,
             "log": log,
         })
         time.sleep(pause_sec)
 
 
-def _step(broker, config, item: Instrument, closes, positions, daily_pnl, open_now, note) -> float:
+def _step(broker, config, item: Instrument, closes, positions, daily_pnl, open_now, note, forecasts) -> float:
     try:
         price = last_price(broker.api, item.figi)
     except Exception as exc:
@@ -131,6 +136,8 @@ def _step(broker, config, item: Instrument, closes, positions, daily_pnl, open_n
     series = closes.setdefault(item.figi, [])
     series.append(price)
     del series[:-200]
+    view = forecast(series)
+    forecasts[item.ticker] = view
     pos = positions.get(item.ticker)
 
     if pos:
@@ -140,14 +147,22 @@ def _step(broker, config, item: Instrument, closes, positions, daily_pnl, open_n
         pos["stop"] = round(stop, 4)
         pos["peak"] = peak
         pos["price"] = price
+        if pos.get("stop_id") and abs(stop - float(pos.get("broker_stop") or stop)) >= item.min_price_increment:
+            new_id = replace_stop(broker.api, config.account_id, item.figi, pos["lots"], stop, pos.get("stop_id"))
+            if new_id:
+                pos["stop_id"] = new_id
+                pos["broker_stop"] = stop
         if reason or signal(series) == "sell":
             why = reason or "signal"
             return _close(broker, config, item, pos, price, why, note, positions)
         return 0.0
 
-    if not open_now or signal(series) != "buy":
+    if not open_now or signal(series) != "buy" or view["side"] != "up":
         return 0.0
-    lots = 1
+    if blocked(item.ticker):
+        note(f"{item.ticker}: пропуск, три убытка подряд")
+        return 0.0
+    lots = choose_lots(price, item.lot, config.trading.default_stop_loss_pct, config.risk)
     allowed, why = can_open(len(positions), lots, daily_pnl, config.risk)
     if not allowed:
         note(f"{item.ticker}: покупка запрещена, {why}")
@@ -169,17 +184,25 @@ def _step(broker, config, item: Instrument, closes, positions, daily_pnl, open_n
         "peak": price,
         "price": price,
     }
-    note(f"{item.ticker}: купил {lots} лот по {price}")
+    exits = place_exits(broker.api, config.account_id, item.figi, lots, positions[item.ticker]["stop"], positions[item.ticker]["take"])
+    positions[item.ticker].update(exits)
+    positions[item.ticker]["broker_stop"] = positions[item.ticker]["stop"]
+    if exits.get("stop_error") or exits.get("take_error"):
+        note(f"{item.ticker}: биржевой стоп не встал, держу программно")
+    note(f"{item.ticker}: купил {lots} лот по {price}, прогноз {view['score']}")
     return 0.0
 
 
 def _close(broker, config, item, pos, price, why, note, positions) -> float:
+    cancel(broker.api, config.account_id, pos.get("stop_id"))
+    cancel(broker.api, config.account_id, pos.get("take_id"))
     try:
         post_market(broker.api, config.account_id, item.figi, pos["lots"], buy=False)
     except Exception as exc:
         note(f"{item.ticker}: не закрыл ({exc})")
         return 0.0
     pnl = (price - pos["entry"]) * pos["lots"] * pos.get("lot_size", 1)
+    remember(item.ticker, pnl)
     note(f"{item.ticker}: закрыл {why} по {price}, pnl {pnl:.0f} руб")
     positions.pop(item.ticker, None)
     return pnl
