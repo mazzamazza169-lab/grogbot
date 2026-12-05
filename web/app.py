@@ -130,6 +130,12 @@ st.markdown(cards, unsafe_allow_html=True)
 if report_error:
     st.warning(f"Счёт не прочитался: {report_error}")
 
+if positions:
+    securities = sum(row["value"] for row in positions)
+    listed = ", ".join(row["ticker"] for row in positions)
+    closed_market = " Биржа сейчас закрыта, новых сделок не будет." if not state.get("session_open") else ""
+    st.write(f"Бумаг {len(positions)} на {money(securities)} ₽: {listed}.{closed_market} Прибыль — текущая цена минус цена покупки.")
+
 st.subheader(f"Открытые бумаги · {len(positions)}")
 if positions:
     body = []
